@@ -48,7 +48,7 @@ WiFiUDP ntpUDP;
 // Here we specify to use pool.ntp.org, but also set the time offset
 // as one hour ahead and set to check and update each hour
 
-NTPClient timeClient(ntpUDP, ntp_server, 7200, 600000);
+NTPClient timeClient(ntpUDP, ntp_server, 3600, 600000);
 
 
 void connectToMqtt() {
