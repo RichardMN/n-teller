@@ -1,9 +1,7 @@
 /*
-
-Copyright 2025 Marc Ketel
-SPDX-License-Identifier: Apache-2.0
-
-*/
+ * Copyright Marc Ketel
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 #include <Arduino.h>
 
@@ -11,7 +9,9 @@ SPDX-License-Identifier: Apache-2.0
 #include <ESP8266mDNS.h>
 #include <Ticker.h>
 
+#include "AppConfig.h"
 #include "DisplayManager.h"
+#include "SerialCliCommands.h"
 #include <AsyncMqttClient.h>
 #include <ESPAsyncWebServer.h>
 #include <ESPAsyncWiFiManager.h>
@@ -28,6 +28,11 @@ SPDX-License-Identifier: Apache-2.0
 #include <ESP_DoubleResetDetector.h>
 DoubleResetDetector *drd;
 
+static cli::SerialCli serialCli([](const char *data, size_t len) {
+    Serial.write(data, len);
+},
+                                "n-teller - Serial Commands");
+
 DisplayManager display(13, 14, 15);
 
 AsyncWebServer server(80);
@@ -35,7 +40,6 @@ DNSServer dns;
 
 String name;
 
-const char *mqtt_server = "revspace.nl";
 const char *ntp_server = "nl.pool.ntp.org";
 AsyncMqttClient mqttClient;
 Ticker mqttReconnectTimer;
@@ -58,8 +62,57 @@ void connectToMqtt() {
     mqttClient.connect();
 }
 
+static AsyncWiFiManager *portalManager = nullptr;
+static bool portalActive = false;
+static int16_t checkedin = 0;
+static uint8_t state = 0;
+
+bool isConfigPortalActive() {
+    return portalActive;
+}
+
+bool startConfigPortal() {
+    if (portalActive) {
+        return true;
+    }
+
+    Serial.println("Starting wifimanager.");
+    portalActive = true;
+    display.showText("_AP_");
+
+    if (portalManager == nullptr) {
+        portalManager = new AsyncWiFiManager(&server, &dns);
+        portalManager->setTimeout(300);
+        portalManager->setSaveConfigCallback([]() {
+            if (portalManager == nullptr) {
+                return;
+            }
+            const String ssid = portalManager->getConfiguredSTASSID();
+            const String password = portalManager->getConfiguredSTAPassword();
+            if (ssid.length() > 0) {
+                appConfig.saveWifi(ssid.c_str(), password.c_str());
+            }
+        });
+    }
+    portalManager->startConfigPortalModeless(name.c_str(), nullptr);
+    return true;
+}
+
+void stopConfigPortal() {
+    if (!portalActive) {
+        return;
+    }
+    server.reset();
+    dns.stop();
+    portalActive = false;
+    WiFi.mode(WIFI_STA);
+    display.displayNumber(checkedin, state);
+}
+
 void onWifiConnect(const WiFiEventStationModeGotIP &event) {
-    display.showText("viFi");
+    if (!portalActive) {
+        display.showText("viFi");
+    }
     Serial.println("WiFi connected.");
     connectToMqtt();
 }
@@ -74,11 +127,13 @@ void onMqttSubscribe(uint16_t packetId, uint8_t qos) {
 }
 
 void onMqttConnect(bool sessionPresent) {
-    display.showText("MQtt");
+    if (!portalActive) {
+        display.showText("MQtt");
+    }
     Serial.println("Connected to MQTT server.");
     Serial.println("Subscribing topics.");
-    mqttClient.subscribe("revspace/doorduino/checked-in", 0);
-    mqttClient.subscribe("revspace/state", 0);
+    mqttClient.subscribe(appConfig.checkedInTopic(), 0);
+    mqttClient.subscribe(appConfig.stateTopic(), 0);
     mqttClient.subscribe("revspace/sensors/knmi/6215/temperature-10cm", 0);
 }
 
@@ -89,9 +144,6 @@ void onMqttDisconnect(AsyncMqttClientDisconnectReason reason) {
         mqttReconnectTimer.once(2, connectToMqtt);
     }
 }
-
-int16_t checkedin = 0;
-uint8_t state = 0;
 
 void onMqttMessage(char *topic, char *payload, AsyncMqttClientMessageProperties properties, size_t len, size_t index, size_t total) {
     String topicString = topic;
@@ -117,11 +169,11 @@ void onMqttMessage(char *topic, char *payload, AsyncMqttClientMessageProperties 
 
     Serial.println(payloadString);
 
-    if (topicString == "revspace/doorduino/checked-in") {
+    if (topicString == appConfig.checkedInTopic()) {
         checkedin = payloadString.toInt();
     }
 
-    if (topicString == "revspace/state") {
+    if (topicString == appConfig.stateTopic()) {
         state = (payloadString == "open");
     }
 
@@ -132,7 +184,9 @@ void onMqttMessage(char *topic, char *payload, AsyncMqttClientMessageProperties 
         display.displayTemp(payloadString.toFloat()*10.0);
     }
 
-    display.displayNumber(checkedin, state);
+    if (!portalActive) {
+        display.displayNumber(checkedin, state);
+    }
 }
 
 void setup() {
@@ -142,10 +196,11 @@ void setup() {
 
     Serial.println("setup() starting.");
 
-    String mac = WiFi.macAddress();
-    mac.replace(":", "");
-    mac.toLowerCase();
-    name = "nteller-" + mac;
+    if (!appConfig.begin()) {
+        Serial.println("ConfigStore initialization failed.");
+    }
+    registerSerialCliCommands(serialCli);
+    name = appConfig.hostname();
 
     Serial.print("Hello there! My hostname is ");
     Serial.println(name);
@@ -159,18 +214,14 @@ void setup() {
 
     if (drd->detectDoubleReset()) {
         Serial.println("Double reset detected. Starting wifimanager.");
-        display.showText("_AP_");
-
-        AsyncWiFiManager wifiManager(&server, &dns);
-        wifiManager.setTimeout(300);
-        if (!wifiManager.startConfigPortal(name.c_str())) {
-            Serial.println("Failed to connect and hit timeout.");
+        if (!startConfigPortal()) {
             ESP.restart();
         }
-
-        Serial.println("Our new WiFi credentials seem to work!");
-    } else {
-        WiFi.begin();
+    } else if (appConfig.wifiNetworkCount() > 0) {
+        const config::WifiNetwork &network = appConfig.wifiNetwork(0);
+        WiFi.begin(network.ssid, network.pass);
+    } else if (!startConfigPortal()) {
+        ESP.restart();
     }
 
     wifiConnectHandler = WiFi.onStationModeGotIP(onWifiConnect);
@@ -181,7 +232,7 @@ void setup() {
     mqttClient.onSubscribe(onMqttSubscribe);
     mqttClient.onMessage(onMqttMessage);
     mqttClient.setClientId(name.c_str());
-    mqttClient.setServer(mqtt_server, 1883);
+    mqttClient.setServer(appConfig.mqttBroker(), appConfig.mqttPort());
 
     if (!MDNS.begin(name.c_str())) {
         Serial.println("Error starting mDNS.");
@@ -203,6 +254,12 @@ void setup() {
 }
 
 void loop() {
+    while (Serial.available()) {
+        serialCli.feed(static_cast<char>(Serial.read()));
+    }
+    if (portalActive && portalManager != nullptr) {
+        portalManager->loop();
+    }
     MDNS.update();
     drd->loop();
     
