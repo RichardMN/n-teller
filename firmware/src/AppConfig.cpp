@@ -113,6 +113,10 @@ const char *AppConfig::stateTopic() const {
     return mExtension.stateTopic;
 }
 
+const char *AppConfig::tempTopic() const {
+    return mExtension.tempTopic;
+}
+
 size_t AppConfig::wifiNetworkCount() const {
     return mStore.wifiNetworkCount();
 }
@@ -145,6 +149,11 @@ bool AppConfig::setCheckedInTopic(const char *value) {
 
 bool AppConfig::setStateTopic(const char *value) {
     copyString(mExtension.stateTopic, sizeof(mExtension.stateTopic), value);
+    return mExtension.save(mStorage);
+}
+
+bool AppConfig::setTempTopic(const char *value) {
+    copyString(mExtension.tempTopic, sizeof(mExtension.tempTopic), value);
     return mExtension.save(mStorage);
 }
 

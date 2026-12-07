@@ -134,7 +134,7 @@ void onMqttConnect(bool sessionPresent) {
     Serial.println("Subscribing topics.");
     mqttClient.subscribe(appConfig.checkedInTopic(), 0);
     mqttClient.subscribe(appConfig.stateTopic(), 0);
-    mqttClient.subscribe("revspace/sensors/knmi/6215/temperature-10cm", 0);
+    mqttClient.subscribe(appConfig.tempTopic(), 0);
 }
 
 void onMqttDisconnect(AsyncMqttClientDisconnectReason reason) {
@@ -177,7 +177,7 @@ void onMqttMessage(char *topic, char *payload, AsyncMqttClientMessageProperties 
         state = (payloadString == "open");
     }
 
-    if (topicString == "revspace/sensors/knmi/6215/temperature-10cm") {
+    if (topicString == appConfig.tempTopic()) {
         uint16_t milligradeT;
         milligradeT = round(payloadString.toFloat()*10.0);
         Serial.printf("milligradeT = %d\n", milligradeT);

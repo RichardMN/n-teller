@@ -21,6 +21,7 @@ public:
     uint16_t mqttPort() const;
     const char *checkedInTopic() const;
     const char *stateTopic() const;
+    const char *tempTopic() const;
 
     size_t wifiNetworkCount() const;
     const config::WifiNetwork &wifiNetwork(size_t index) const;
@@ -30,6 +31,7 @@ public:
     bool setMqttPort(uint16_t value);
     bool setCheckedInTopic(const char *value);
     bool setStateTopic(const char *value);
+    bool setTempTopic(const char *value);
 
     config::ConfigStore &store();
 
@@ -44,6 +46,7 @@ private:
         char broker[65] = "revspace.nl";
         char checkedInTopic[65] = "revspace/doorduino/checked-in";
         char stateTopic[65] = "revspace/state";
+        char tempTopic[65] = "revspace/sensors/knmi/6215/temperature-10cm";
         uint16_t port = 1883;
     };
 
